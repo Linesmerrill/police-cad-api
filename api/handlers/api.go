@@ -154,6 +154,7 @@ func (a *App) New() *mux.Router {
 		DBHelper: a.dbHelper,
 	}
 	cloudinaryHandler := CloudinaryHandler{}
+	storage := NewStorage()
 	userPrefs := UserPreferences{DB: databases.NewUserPreferencesDatabase(a.dbHelper), UDB: databases.NewUserDatabase(a.dbHelper)}
 	betaFeedback := BetaFeedback{DB: databases.NewBetaFeedbackDatabase(a.dbHelper)}
 	changelog := Changelog{
@@ -1149,6 +1150,10 @@ func (a *App) New() *mux.Router {
 	apiV2.Handle("/search/users", api.Middleware(http.HandlerFunc(search.SearchUsersHandlerV2))).Methods("GET")
 
 	apiCreate.Handle("/generate-signature", api.Middleware(http.HandlerFunc(cloudinaryHandler.GenerateSignature))).Methods("POST")
+	// Which storage clients upload to (server-driven, so flipping IMAGE_STORAGE
+	// needs no client release), and signed direct uploads to R2 when that is it.
+	apiCreate.Handle("/storage/config", api.Middleware(http.HandlerFunc(storage.GetStorageConfigHandler))).Methods("GET")
+	apiCreate.Handle("/storage/upload-url", api.Middleware(http.HandlerFunc(storage.CreateUploadURLHandler))).Methods("POST")
 
 	apiCreate.Handle("/success", http.HandlerFunc(u.handleSuccessRedirect)).Methods("GET")
 	apiCreate.Handle("/cancel", http.HandlerFunc(u.handleCancelRedirect)).Methods("GET")
