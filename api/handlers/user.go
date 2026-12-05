@@ -736,6 +736,22 @@ func (u User) AddNotificationHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The sender is the caller. An empty sentFromID is filled in with them.
+	actorID := resolveAdjustActor(r)
+	if actorID == "" {
+		config.InfoStatus("authentication required", http.StatusUnauthorized, w,
+			fmt.Errorf("add notification: no authenticated caller"))
+		return
+	}
+	if notification.SentFromID == "" {
+		notification.SentFromID = actorID
+	}
+	if notification.SentFromID != actorID {
+		config.InfoStatus("you can only send notifications as yourself", http.StatusForbidden, w,
+			fmt.Errorf("add notification: caller %s claimed sender %s", actorID, notification.SentFromID))
+		return
+	}
+
 	// The message is written here, not by the caller. See notificationKinds:
 	// this endpoint used to deliver arbitrary text from any user to any other
 	// user, with no reporting and no audit.
@@ -1024,6 +1040,10 @@ func (u User) GetUserNotificationsHandlerV2(w http.ResponseWriter, r *http.Reque
 
 	if userID == "" {
 		config.ErrorStatus("user_id is required", http.StatusBadRequest, w, fmt.Errorf("user_id is required"))
+		return
+	}
+
+	if !requireSelf(w, r, userID, "list notifications") {
 		return
 	}
 
@@ -1320,6 +1340,10 @@ func (u User) GetUserNotificationsHandler(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	if !requireSelf(w, r, userID, "list notifications") {
+		return
+	}
+
 	uID, err := primitive.ObjectIDFromHex(userID)
 	if err != nil {
 		config.ErrorStatus("failed to get objectID from Hex", http.StatusBadRequest, w, err)
@@ -1549,6 +1573,9 @@ func (u User) MarkNotificationAsReadHandler(w http.ResponseWriter, r *http.Reque
 	vars := mux.Vars(r)
 	userID := vars["user_id"]
 	notificationID := vars["notification_id"]
+	if !requireSelf(w, r, userID, "mark notification read") {
+		return
+	}
 
 	if userID == "" || notificationID == "" {
 		config.ErrorStatus("user_id and notification_id are required", http.StatusBadRequest, w, fmt.Errorf("user_id and notification_id are required"))
@@ -1609,6 +1636,9 @@ func (u User) DeleteNotificationHandler(w http.ResponseWriter, r *http.Request) 
 	vars := mux.Vars(r)
 	userID := vars["user_id"]
 	notificationID := vars["notification_id"]
+	if !requireSelf(w, r, userID, "delete notification") {
+		return
+	}
 
 	if userID == "" || notificationID == "" {
 		config.ErrorStatus("user_id and notification_id are required", http.StatusBadRequest, w, fmt.Errorf("user_id and notification_id are required"))
@@ -2841,14 +2871,17 @@ func (u User) UpdateUserByIDHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := api.WithQueryTimeout(r.Context())
 	defer cancel()
 
-	// Set the updatedAt field to the current time
-	updatedFields["updatedAt"] = primitive.NewDateTimeFromTime(time.Now())
-
-	// Create an update document targeting the internal user object
+	// Only the profile fields this route exists for; see user_update_fields.go.
 	update := bson.M{}
-	for key, value := range updatedFields {
-		update["user."+key] = value
+	allowed, dropped := allowedUserUpdate(updatedFields)
+	for key, value := range allowed {
+		update[key] = value
 	}
+	if len(dropped) > 0 {
+		zap.S().Infow("update user: ignored fields this route does not write",
+			"userID", userID, "fields", dropped)
+	}
+	update["user.updatedAt"] = primitive.NewDateTimeFromTime(time.Now())
 
 	// Update the user in the database
 	filter := bson.M{"_id": uID}
