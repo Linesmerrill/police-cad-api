@@ -14,6 +14,7 @@ import (
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 
+	"github.com/linesmerrill/police-cad-api/api"
 	"github.com/linesmerrill/police-cad-api/databases/mocks"
 	"github.com/linesmerrill/police-cad-api/models"
 )
@@ -60,6 +61,8 @@ func getNotificationsV2(t *testing.T, notifications []models.Notification, query
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest("GET", "/api/v2/users/"+uID.Hex()+"/notifications"+query, nil)
 	req = mux.SetURLVars(req, map[string]string{"user_id": uID.Hex()})
+	// The list is private: the caller is the user themselves.
+	req = req.WithContext(api.WithAuthenticatedUserID(req.Context(), uID.Hex()))
 
 	handler := User{DB: mockUserDB}
 	handler.GetUserNotificationsHandlerV2(rr, req)

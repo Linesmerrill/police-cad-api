@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 
 	"github.com/gorilla/mux"
@@ -35,15 +34,7 @@ func (u User) MarkAllNotificationsAsReadHandler(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	actorID := resolveAdjustActor(r)
-	if actorID == "" {
-		config.ErrorStatus("authentication required", http.StatusUnauthorized, w,
-			fmt.Errorf("mark all notifications read: no authenticated caller"))
-		return
-	}
-	if actorID != userID {
-		config.ErrorStatus("you can only mark your own notifications read", http.StatusForbidden, w,
-			fmt.Errorf("mark all notifications read: caller %s is not user %s", actorID, userID))
+	if !requireSelf(w, r, userID, "mark all notifications read") {
 		return
 	}
 
