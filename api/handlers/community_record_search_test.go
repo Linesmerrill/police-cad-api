@@ -32,38 +32,49 @@ func TestCommunityRecordFilter_CivilianNames(t *testing.T) {
 	f := communityRecordFilter("civilian", searchCommunity, "José")
 	assert.Equal(t, searchCommunity, f["civilian.activeCommunityID"], "search stays inside the community")
 	or := f["$or"].([]bson.M)
-	assert.Contains(t, or, bson.M{"civilian.searchName": bson.M{"$regex": "jose", "$options": "i"}}, "accent-folded and lowercased, like the civilian search")
-	assert.Contains(t, or, bson.M{"civilian.name": bson.M{"$regex": "José", "$options": "i"}})
-	assert.Contains(t, or, bson.M{"civilian.firstName": bson.M{"$regex": "José", "$options": "i"}})
-	assert.Contains(t, or, bson.M{"civilian.lastName": bson.M{"$regex": "José", "$options": "i"}})
+	for _, field := range []string{"searchName", "name", "firstName", "lastName"} {
+		assert.Contains(t, or, bson.M{"civilian." + field: bson.M{"$regex": "jose", "$options": "i"}}, field)
+	}
 
 	// "First Last" matches records that only have the separate name fields.
-	f = communityRecordFilter("civilian", searchCommunity, "John Test Doe")
+	f = communityRecordFilter("civilian", searchCommunity, "John  Test Doe")
 	assert.Contains(t, f["$or"].([]bson.M), bson.M{"$and": []bson.M{
-		{"civilian.firstName": bson.M{"$regex": "John", "$options": "i"}},
-		{"civilian.lastName": bson.M{"$regex": "Test Doe", "$options": "i"}},
+		{"civilian.firstName": bson.M{"$regex": "john", "$options": "i"}},
+		{"civilian.lastName": bson.M{"$regex": "test doe", "$options": "i"}},
 	}})
 }
 
 func TestCommunityRecordFilter_VehiclesAndFirearms(t *testing.T) {
 	v := communityRecordFilter("vehicle", searchCommunity, "ABC")["$or"].([]bson.M)
 	for _, field := range []string{"plate", "vin", "make", "model"} {
-		assert.Contains(t, v, bson.M{"vehicle." + field: bson.M{"$regex": "ABC", "$options": "i"}})
+		assert.Contains(t, v, bson.M{"vehicle." + field: bson.M{"$regex": "abc", "$options": "i"}})
 	}
 	g := communityRecordFilter("firearm", searchCommunity, "SN-1")["$or"].([]bson.M)
 	for _, field := range []string{"serialNumber", "name", "weaponType"} {
-		assert.Contains(t, g, bson.M{"firearm." + field: bson.M{"$regex": "SN-1", "$options": "i"}})
+		assert.Contains(t, g, bson.M{"firearm." + field: bson.M{"$regex": "sn-1", "$options": "i"}})
 	}
 }
 
-func TestCommunityRecordFilter_SearchTextIsLiteral(t *testing.T) {
-	or := communityRecordFilter("vehicle", searchCommunity, "a.*(b")["$or"].([]bson.M)
-	assert.Equal(t, bson.M{"$regex": `a\.\*\(b`, "$options": "i"}, or[0]["vehicle.plate"])
+func TestSearchTerm_IsALiteralBuiltFromSafeCharacters(t *testing.T) {
+	cases := map[string]string{
+		"José":                "jose",
+		"O'Brien":             "o'brien",
+		"Mary-Jane  Watson":   "mary-jane watson",
+		"St. John":            `st\. john`,
+		"a.*(b)+?[x]{2}$^|\\": `a\.bx2`,
+		"  plate 123  ":       "plate 123",
+		"bad\x00name":         "badname",
+		"$where":              "where",
+	}
+	for in, want := range cases {
+		assert.Equal(t, want, searchTerm(in), in)
+	}
+	assert.Equal(t, strings.Repeat("e", communityRecordSearchMax), searchTerm(strings.Repeat("é", 300)), "capped at 100 characters")
+}
 
-	long := strings.Repeat("é", 300)
-	or = communityRecordFilter("firearm", searchCommunity, long)["$or"].([]bson.M)
-	got := or[0]["firearm.serialNumber"].(bson.M)["$regex"].(string)
-	assert.Equal(t, strings.Repeat("é", communityRecordSearchMax), got, "capped by characters, never mid-character")
+func TestCommunityRecordFilter_SymbolsOnlyMatchNothing(t *testing.T) {
+	f := communityRecordFilter("civilian", searchCommunity, "%$#@!")
+	assert.Equal(t, bson.M{"civilian.activeCommunityID": searchCommunity, "_id": bson.M{"$exists": false}}, f)
 }
 
 // The list endpoints pass ?q= to both the count and the page query.
