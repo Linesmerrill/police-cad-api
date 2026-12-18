@@ -7415,7 +7415,7 @@ func (c Community) GetCommunityCiviliansHandlerV2(w http.ResponseWriter, r *http
 	offset := (page - 1) * limit
 
 	// Find civilians for this community
-	filter := bson.M{"civilian.activeCommunityID": communityID}
+	filter := communityRecordFilter("civilian", communityID, r.URL.Query().Get("q"))
 
 	// Count total civilians
 	totalCivilians, err := c.CDB.CountDocuments(context.Background(), filter)
@@ -7503,7 +7503,7 @@ func (c Community) GetCommunityVehiclesHandlerV2(w http.ResponseWriter, r *http.
 
 	offset := (page - 1) * limit
 
-	filter := bson.M{"vehicle.activeCommunityID": communityID}
+	filter := communityRecordFilter("vehicle", communityID, r.URL.Query().Get("q"))
 
 	totalVehicles, err := c.VDB.CountDocuments(context.Background(), filter)
 	if err != nil {
@@ -7585,7 +7585,7 @@ func (c Community) GetCommunityFirearmsHandlerV2(w http.ResponseWriter, r *http.
 
 	offset := (page - 1) * limit
 
-	filter := bson.M{"firearm.activeCommunityID": communityID}
+	filter := communityRecordFilter("firearm", communityID, r.URL.Query().Get("q"))
 
 	totalFirearms, err := c.FDB.CountDocuments(context.Background(), filter)
 	if err != nil {
