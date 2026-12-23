@@ -732,11 +732,11 @@ createIndexSafe(
 // ECONOMY — shift_activities
 // ==========================================
 
-// One record per device; registering again moves it to the new shift.
+// Registering a device looks through the member's own.
 createIndexSafe(
   db.shift_activities,
-  { token: 1 },
-  { name: "shift_activities_token_unique_idx", unique: true, background: true }
+  { userId: 1 },
+  { name: "shift_activities_user_idx", background: true }
 );
 
 // Ending a shift finds its devices.

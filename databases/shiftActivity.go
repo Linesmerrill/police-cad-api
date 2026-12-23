@@ -14,7 +14,6 @@ type ShiftActivityDatabase interface {
 	Find(context.Context, interface{}, ...*options.FindOptions) ([]models.ShiftActivity, error)
 	UpdateOne(context.Context, interface{}, interface{}, ...*options.UpdateOptions) error
 	DeleteOne(context.Context, interface{}, ...*options.DeleteOptions) error
-	CountDocuments(context.Context, interface{}, ...*options.CountOptions) (int64, error)
 }
 
 type shiftActivityDatabase struct {
@@ -45,8 +44,4 @@ func (s *shiftActivityDatabase) UpdateOne(ctx context.Context, filter interface{
 
 func (s *shiftActivityDatabase) DeleteOne(ctx context.Context, filter interface{}, opts ...*options.DeleteOptions) error {
 	return s.db.Collection(shiftActivityName).DeleteOne(ctx, filter, opts...)
-}
-
-func (s *shiftActivityDatabase) CountDocuments(ctx context.Context, filter interface{}, opts ...*options.CountOptions) (int64, error) {
-	return s.db.Collection(shiftActivityName).CountDocuments(ctx, filter, opts...)
 }

@@ -20,7 +20,7 @@ import (
 const (
 	shiftActivityTextLimit = 120
 	// A member has a phone or two, and iOS may rotate a token mid-shift.
-	shiftActivitiesPerSession = 10
+	shiftActivitiesPerUser = 10
 )
 
 var (
@@ -103,21 +103,31 @@ func (e Economy) RegisterShiftActivityHandler(w http.ResponseWriter, r *http.Req
 
 	updates := e.ShiftDB != nil && e.Shift.CanUpdate(req.Platform)
 	if updates {
-		sessionID := sess.ID.Hex()
-		count, err := e.ShiftDB.CountDocuments(ctx, bson.M{"sessionId": sessionID, "token": bson.M{"$ne": req.Token}})
+		// The caller's own registrations, matched here rather than by a query
+		// on the token, so nothing from the request body reaches a filter.
+		mine, err := e.ShiftDB.Find(ctx, bson.M{"userId": sess.UserID})
 		if err != nil {
 			config.ErrorStatus("failed to register shift activity", http.StatusInternalServerError, w, err)
 			return
 		}
-		if count >= shiftActivitiesPerSession {
+		id := primitive.NewObjectID()
+		known := false
+		for _, a := range mine {
+			if a.Token == req.Token {
+				id, known = a.ID, true
+				break
+			}
+		}
+		if !known && len(mine) >= shiftActivitiesPerUser {
 			config.InfoStatus("too many devices for this shift", http.StatusTooManyRequests, w, nil)
 			return
 		}
 		now := primitive.NewDateTimeFromTime(time.Now())
-		err = e.ShiftDB.UpdateOne(ctx, bson.M{"token": req.Token}, bson.M{
+		err = e.ShiftDB.UpdateOne(ctx, bson.M{"_id": id}, bson.M{
 			"$set": bson.M{
-				"sessionId":      sessionID,
-				"userId":         userID,
+				"token":          req.Token,
+				"sessionId":      sess.ID.Hex(),
+				"userId":         sess.UserID,
 				"platform":       req.Platform,
 				"departmentName": clipText(req.DepartmentName),
 				"communityName":  clipText(req.CommunityName),

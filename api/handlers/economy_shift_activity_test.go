@@ -21,17 +21,17 @@ import (
 )
 
 type fakeShiftActivities struct {
-	count   int64
+	mine    []models.ShiftActivity
 	filter  bson.M
 	update  bson.M
 	queried chan string
 }
 
 func (f *fakeShiftActivities) Find(_ context.Context, filter interface{}, _ ...*options.FindOptions) ([]models.ShiftActivity, error) {
-	if f.queried != nil {
-		f.queried <- filter.(bson.M)["sessionId"].(string)
+	if id, ok := filter.(bson.M)["sessionId"].(string); ok && f.queried != nil {
+		f.queried <- id
 	}
-	return nil, nil
+	return f.mine, nil
 }
 func (f *fakeShiftActivities) UpdateOne(_ context.Context, filter interface{}, update interface{}, _ ...*options.UpdateOptions) error {
 	f.filter, f.update = filter.(bson.M), update.(bson.M)
@@ -39,9 +39,6 @@ func (f *fakeShiftActivities) UpdateOne(_ context.Context, filter interface{}, u
 }
 func (f *fakeShiftActivities) DeleteOne(context.Context, interface{}, ...*options.DeleteOptions) error {
 	return nil
-}
-func (f *fakeShiftActivities) CountDocuments(context.Context, interface{}, ...*options.CountOptions) (int64, error) {
-	return f.count, nil
 }
 
 const androidToken = "ExponentPushToken[abc-DEF_123]"
@@ -76,11 +73,21 @@ func TestRegisterShiftActivity_StoresTheDevice(t *testing.T) {
 	w, sess := registerShift(t, "active", clockTestUser, acts, nil)
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.JSONEq(t, `{"updates":true}`, w.Body.String())
-	assert.Equal(t, androidToken, acts.filter["token"])
 	set := acts.update["$set"].(bson.M)
+	assert.Equal(t, androidToken, set["token"])
 	assert.Equal(t, sess.ID.Hex(), set["sessionId"])
 	assert.Equal(t, clockTestUser, set["userId"])
 	assert.Equal(t, strings.Repeat("é", shiftActivityTextLimit), set["communityName"], "clipped on a character boundary")
+}
+
+func TestRegisterShiftActivity_SamePhoneMovesToTheNewShift(t *testing.T) {
+	phone := models.ShiftActivity{ID: primitive.NewObjectID(), SessionID: "last shift", Token: androidToken}
+	// At the device limit, a phone already registered still gets through.
+	acts := &fakeShiftActivities{mine: append(make([]models.ShiftActivity, shiftActivitiesPerUser-1), phone)}
+	w, sess := registerShift(t, "active", clockTestUser, acts, nil)
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, phone.ID, acts.filter["_id"])
+	assert.Equal(t, sess.ID.Hex(), acts.update["$set"].(bson.M)["sessionId"])
 }
 
 func TestRegisterShiftActivity_IOSWithoutAKeySaysNoUpdates(t *testing.T) {
@@ -96,7 +103,7 @@ func TestRegisterShiftActivity_IOSWithoutAKeySaysNoUpdates(t *testing.T) {
 func TestRegisterShiftActivity_Refusals(t *testing.T) {
 	for name, tc := range map[string]struct {
 		status, caller string
-		count          int64
+		count          int
 		edit           func(map[string]string)
 		want           int
 	}{
@@ -110,7 +117,7 @@ func TestRegisterShiftActivity_Refusals(t *testing.T) {
 		}, http.StatusBadRequest},
 	} {
 		t.Run(name, func(t *testing.T) {
-			acts := &fakeShiftActivities{count: tc.count}
+			acts := &fakeShiftActivities{mine: make([]models.ShiftActivity, tc.count)}
 			w, _ := registerShift(t, tc.status, tc.caller, acts, tc.edit)
 			assert.Equal(t, tc.want, w.Code)
 			assert.Nil(t, acts.update)

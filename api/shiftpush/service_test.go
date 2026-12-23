@@ -53,9 +53,6 @@ func (f *fakeActivities) DeleteOne(_ context.Context, filter interface{}, _ ...*
 	f.deleted = append(f.deleted, filter.(bson.M)["_id"].(primitive.ObjectID))
 	return nil
 }
-func (f *fakeActivities) CountDocuments(context.Context, interface{}, ...*options.CountOptions) (int64, error) {
-	return 0, nil
-}
 
 type fakeSessions struct{ rows []models.ClockSession }
 
