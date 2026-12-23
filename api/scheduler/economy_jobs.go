@@ -99,6 +99,7 @@ func (s *Scheduler) payAndCloseSession(ctx context.Context, sess *models.ClockSe
 		zap.S().Errorw("failed to close session", "error", err, "sessionId", sess.ID.Hex())
 		return
 	}
+	s.ShiftPush.EndSessionAsync(sess.ID.Hex())
 	if credit > 0 && sess.CivilianID != "" {
 		if civID, err := primitive.ObjectIDFromHex(sess.CivilianID); err == nil {
 			// Same ordering as the handler payout path: grant the starting

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/linesmerrill/police-cad-api/api/shiftpush"
 	"github.com/linesmerrill/police-cad-api/databases"
 	"github.com/linesmerrill/police-cad-api/models"
 	templates "github.com/linesmerrill/police-cad-api/templates/html"
@@ -56,7 +57,9 @@ type Scheduler struct {
 	// deliveries too; suspending a developer stops every key they hold.
 	KeyDB        databases.DeveloperAPIKeyDatabase
 	DevAccountDB databases.DeveloperAccountDatabase
-	instanceID   string
+	// ShiftPush updates the shift shown on members' lock screens. Nil-safe.
+	ShiftPush  *shiftpush.Service
+	instanceID string
 
 	// Per-job run stats for /health/scheduler. Multiple jobs may run in
 	// parallel goroutines, so all access goes through jobStatsMu.
@@ -112,6 +115,20 @@ func NewScheduler(
 		instanceID:  instanceID,
 		jobStats:    map[string]*JobStat{},
 	}
+}
+
+const shiftPushJobName = "refreshShiftActivities"
+
+// WithShiftPush wires the lock-screen shift updates and registers their job:
+// every minute, on one dyno.
+func (s *Scheduler) WithShiftPush(svc *shiftpush.Service) *Scheduler {
+	s.ShiftPush = svc
+	if svc != nil {
+		s.AddJob(shiftPushJobName, "@every 1m", func() {
+			s.RunLocked(shiftPushJobName, "shift_activity_refresh", 55*time.Second, svc.Tick)
+		})
+	}
+	return s
 }
 
 // WithDeveloperWebhooks wires the stores the webhook delivery job needs.

@@ -729,6 +729,32 @@ createIndexSafe(
 );
 
 // ==========================================
+// ECONOMY — shift_activities
+// ==========================================
+
+// One record per device; registering again moves it to the new shift.
+createIndexSafe(
+  db.shift_activities,
+  { token: 1 },
+  { name: "shift_activities_token_unique_idx", unique: true, background: true }
+);
+
+// Ending a shift finds its devices.
+createIndexSafe(
+  db.shift_activities,
+  { sessionId: 1 },
+  { name: "shift_activities_session_idx", background: true }
+);
+
+// Safety net only: records are deleted as their shift ends. iOS ends a Live
+// Activity after 8 hours, so a day-old one is certainly dead.
+createIndexSafe(
+  db.shift_activities,
+  { updatedAt: 1 },
+  { name: "shift_activities_ttl_idx", expireAfterSeconds: 86400, background: true }
+);
+
+// ==========================================
 // ECONOMY — inbox_items
 // ==========================================
 

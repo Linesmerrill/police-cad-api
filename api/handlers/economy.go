@@ -18,6 +18,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/linesmerrill/police-cad-api/api"
+	"github.com/linesmerrill/police-cad-api/api/shiftpush"
 	"github.com/linesmerrill/police-cad-api/config"
 	"github.com/linesmerrill/police-cad-api/databases"
 	"github.com/linesmerrill/police-cad-api/models"
@@ -32,6 +33,11 @@ type Economy struct {
 	ACDB   databases.UserActiveCivilianDatabase // active-civilian pick; nil-safe — auto-pin on first clock-in is skipped when nil.
 	UDB    databases.UserDatabase               // user profile reads — authoritative source for community membership (community.Members map is not).
 	ALDB   databases.AuditLogDatabase           // audit trail for admin balance adjustments; nil-safe.
+
+	// Lock-screen display of a running shift (iOS Live Activity, Android
+	// notification). Both nil-safe.
+	ShiftDB databases.ShiftActivityDatabase
+	Shift   *shiftpush.Service
 }
 
 // ---- helpers ----
@@ -158,6 +164,7 @@ func (e Economy) paySession(ctx context.Context, sess *models.ClockSession, now 
 			if err := e.SDB.UpdateOne(ctx, bson.M{"_id": sess.ID}, update); err != nil {
 				return 0, startT, err
 			}
+			e.Shift.EndSessionAsync(sess.ID.Hex())
 		}
 		return 0, startT, nil
 	}
@@ -230,6 +237,9 @@ func (e Economy) paySession(ctx context.Context, sess *models.ClockSession, now 
 	}
 	if err := e.SDB.UpdateOne(ctx, bson.M{"_id": sess.ID}, sessUpdate); err != nil {
 		return 0, endT, err
+	}
+	if terminalStatus != "" {
+		e.Shift.EndSessionAsync(sess.ID.Hex())
 	}
 
 	return credit, endT, nil
