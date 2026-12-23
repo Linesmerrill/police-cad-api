@@ -19,6 +19,7 @@ import (
 
 	"github.com/linesmerrill/police-cad-api/api"
 	"github.com/linesmerrill/police-cad-api/api/scheduler"
+	"github.com/linesmerrill/police-cad-api/api/shiftpush"
 	"github.com/linesmerrill/police-cad-api/config"
 	"github.com/linesmerrill/police-cad-api/databases"
 )
@@ -225,7 +226,11 @@ func (a *App) New() *mux.Router {
 	}
 
 	// Economy handler (clock-in/out, heartbeat, wallet, inbox)
+	shiftDB := databases.NewShiftActivityDatabase(a.dbHelper)
 	economy := Economy{
+		ShiftDB: shiftDB,
+		Shift:   shiftpush.New(shiftDB, sessionDB),
+
 		SDB:    sessionDB,
 		IDB:    databases.NewInboxItemDatabase(a.dbHelper),
 		CivDB:  databases.NewCivilianDatabase(a.dbHelper),
@@ -472,6 +477,7 @@ func (a *App) New() *mux.Router {
 	apiV2.Handle("/economy/clock-in", api.Middleware(http.HandlerFunc(economy.ClockInHandler))).Methods("POST")
 	apiV2.Handle("/economy/clock-out", api.Middleware(http.HandlerFunc(economy.ClockOutHandler))).Methods("POST")
 	apiV2.Handle("/economy/heartbeat", api.Middleware(http.HandlerFunc(economy.HeartbeatHandler))).Methods("POST")
+	apiV2.Handle("/economy/session/live-activity", api.Middleware(http.HandlerFunc(economy.RegisterShiftActivityHandler))).Methods("POST")
 	apiV2.Handle("/economy/session/active", api.Middleware(http.HandlerFunc(economy.GetActiveSessionHandler))).Methods("GET")
 	apiV2.Handle("/economy/session/last-closed", api.Middleware(http.HandlerFunc(economy.GetLastClosedSessionHandler))).Methods("GET")
 	apiV2.Handle("/economy/session/{id}", api.Middleware(http.HandlerFunc(economy.GetSessionHandler))).Methods("GET")
@@ -1302,6 +1308,10 @@ func (a *App) New() *mux.Router {
 		devAPI.KeyDB,
 		devAPI.AccountDB,
 	)
+
+	// Keeps the shift on members' lock screens current while the app is
+	// suspended, and takes it down when the shift ended elsewhere.
+	a.Scheduler.WithShiftPush(economy.Shift)
 
 	// Re-screen creator applications every 4 hours: resolve each channel, look
 	// for the ownership code, read the real follower count, and email admins only
