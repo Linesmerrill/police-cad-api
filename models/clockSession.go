@@ -61,11 +61,17 @@ func (s *ClockSession) TracksAfk() bool {
 // given that it is being settled at now: never past the max session window
 // and, for sessions that track AFK, never past the last heartbeat plus grace.
 func (s *ClockSession) PayableUntil(now time.Time) time.Time {
-	end := now
-	maxEnd := s.StartedAt.Time().Add(time.Duration(s.MaxSessionMinutes) * time.Minute)
-	if end.After(maxEnd) {
-		end = maxEnd
+	if end := s.PayStopsAt(); now.After(end) {
+		return end
 	}
+	return now
+}
+
+// PayStopsAt returns when the session stops earning unless something changes:
+// the end of the max session window or, for sessions that track AFK, the last
+// heartbeat plus grace, whichever comes first.
+func (s *ClockSession) PayStopsAt() time.Time {
+	end := s.StartedAt.Time().Add(time.Duration(s.MaxSessionMinutes) * time.Minute)
 	if s.TracksAfk() && s.LastHeartbeatAt != 0 {
 		hbCap := s.LastHeartbeatAt.Time().Add(time.Duration(s.AfkGraceSeconds) * time.Second)
 		if end.After(hbCap) {

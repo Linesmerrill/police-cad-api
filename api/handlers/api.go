@@ -229,7 +229,8 @@ func (a *App) New() *mux.Router {
 	shiftDB := databases.NewShiftActivityDatabase(a.dbHelper)
 	economy := Economy{
 		ShiftDB: shiftDB,
-		Shift:   shiftpush.New(shiftDB, sessionDB),
+		Shift: shiftpush.New(shiftDB, sessionDB,
+			databases.NewCommunityDatabase(a.dbHelper), databases.NewCallDatabase(a.dbHelper)),
 
 		SDB:    sessionDB,
 		IDB:    databases.NewInboxItemDatabase(a.dbHelper),

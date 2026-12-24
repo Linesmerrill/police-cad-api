@@ -24,7 +24,7 @@ func TestClockSessionEarnedAt(t *testing.T) {
 }
 
 func TestFormatCents(t *testing.T) {
-	for cents, want := range map[int64]string{0: "$0.00", 12: "$0.12", 1999: "$19.99", 123456: "$1234.56", -250: "-$2.50"} {
+	for cents, want := range map[int64]string{0: "$0.00", 12: "$0.12", 1999: "$19.99", 123456: "$1,234.56", 99999: "$999.99", -123456789: "-$1,234,567.89", -250: "-$2.50"} {
 		assert.Equal(t, want, FormatCents(cents))
 	}
 }
