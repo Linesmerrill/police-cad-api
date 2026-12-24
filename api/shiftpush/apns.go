@@ -107,7 +107,7 @@ func (c *apnsClient) providerToken(now time.Time) (string, error) {
 }
 
 // push sends one Live Activity payload. Priority 5 does not count against
-// Apple's per-activity budget, so the minute-by-minute updates use it; 10 is
+// Apple's per-activity budget, so the regular updates use it; 10 is
 // for the end, which should land at once.
 func (c *apnsClient) push(ctx context.Context, deviceToken string, payload interface{}, priority int, expires time.Time) error {
 	body, err := json.Marshal(payload)

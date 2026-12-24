@@ -120,11 +120,11 @@ func NewScheduler(
 const shiftPushJobName = "refreshShiftActivities"
 
 // WithShiftPush wires the lock-screen shift updates and registers their job:
-// every minute, on one dyno.
+// one dyno at a time.
 func (s *Scheduler) WithShiftPush(svc *shiftpush.Service) *Scheduler {
 	s.ShiftPush = svc
 	if svc != nil {
-		s.AddJob(shiftPushJobName, "@every 1m", func() {
+		s.AddJob(shiftPushJobName, "@every "+shiftpush.TickEvery.String(), func() {
 			s.RunLocked(shiftPushJobName, "shift_activity_refresh", 55*time.Second, svc.Tick)
 		})
 	}

@@ -49,7 +49,7 @@ func registerShift(t *testing.T, status, caller string, acts *fakeShiftActivitie
 	t.Setenv("APNS_TEAM_ID", "")
 	t.Setenv("APNS_PRIVATE_KEY", "")
 	sess := &models.ClockSession{ID: primitive.NewObjectID(), UserID: clockTestUser, Status: status}
-	e := Economy{SDB: &fakeClockSessions{stored: sess}, ShiftDB: acts, Shift: shiftpush.New(acts, nil)}
+	e := Economy{SDB: &fakeClockSessions{stored: sess}, ShiftDB: acts, Shift: shiftpush.New(acts, nil, nil, nil)}
 	body := map[string]string{
 		"sessionId": sess.ID.Hex(), "platform": "android", "token": androidToken,
 		"departmentName": "LSPD", "communityName": strings.Repeat("é", 300), "statusLabel": "On duty", "rateText": "$25.00/hr",
@@ -130,7 +130,7 @@ func TestClockOutEndsTheLockScreenDisplay(t *testing.T) {
 	now := primitive.NewDateTimeFromTime(time.Now())
 	sess := &models.ClockSession{ID: primitive.NewObjectID(), UserID: clockTestUser, Status: "active", StartedAt: now, LastPayoutAt: now, MaxSessionMinutes: 60}
 	acts := &fakeShiftActivities{queried: make(chan string, 1)}
-	e := Economy{SDB: &fakeClockSessions{stored: sess}, ShiftDB: acts, Shift: shiftpush.New(acts, nil)}
+	e := Economy{SDB: &fakeClockSessions{stored: sess}, ShiftDB: acts, Shift: shiftpush.New(acts, nil, nil, nil)}
 	r := httptest.NewRequest(http.MethodPost, "/?userId="+clockTestUser, strings.NewReader(`{"sessionId":"`+sess.ID.Hex()+`"}`))
 	w := httptest.NewRecorder()
 	e.ClockOutHandler(w, r)

@@ -165,12 +165,42 @@ func TestTick_UpdatesARunningShiftOnBothPlatforms(t *testing.T) {
 	// Dates are seconds since 2001, the way ActivityKit decodes them.
 	assert.JSONEq(t, `{"aps":{"timestamp":1798034400,"event":"update","stale-date":1798034700,"content-state":{
 		"departmentName":"Police Department","communityName":"Los Santos RP","statusLabel":"On duty",
-		"startedAt":819725400,"endsAt":819732600,"rateText":"$25.00/hr","earnedText":"Earned $12.50"}}}`, got.body)
+		"startedAt":819725400,"endsAt":819732600,"rateText":"$25.00/hr","earnedText":"Earned $12.50",
+		"earnedCents":1250,"rateCents":2500,"earnedAt":819727200,"earnsUntil":819732600}}}`, got.body)
 
 	require.Len(t, r.expo, 1)
 	assert.JSONEq(t, `[{"to":"ExponentPushToken[x]","priority":"normal","ttl":60,"data":{
 		"type":"shift_activity","event":"update","sessionId":"`+s.ID.Hex()+`","earnedText":"Earned $12.50"}}]`, r.expo[0].body)
 	assert.Empty(t, r.activities.deleted)
+}
+
+func TestTick_AndroidOnceAMinute(t *testing.T) {
+	s, done := session("active"), session("ended")
+	r := newRig(t, []models.ClockSession{s, done}, device(s, PlatformIOS, "aa"),
+		device(s, PlatformAndroid, "ExponentPushToken[x]"), device(done, PlatformAndroid, "ExponentPushToken[y]"))
+	at := testNow.Truncate(time.Minute)
+	r.svc.now = func() time.Time { return at }
+	for ; at.Before(testNow.Truncate(time.Minute).Add(time.Minute)); at = at.Add(TickEvery) {
+		require.NoError(t, r.svc.Tick(context.Background()))
+	}
+	assert.Len(t, r.apns, 2)
+	updates, ends := 0, 0
+	for _, req := range r.expo {
+		updates += strings.Count(req.body, `"event":"update"`)
+		ends += strings.Count(req.body, `"event":"end"`)
+	}
+	assert.Equal(t, 1, updates)
+	assert.Equal(t, 2, ends, "the end of a shift never waits for the minute")
+}
+
+func TestPayloadSaysWhenPayStops(t *testing.T) {
+	s := session("active")
+	s.Source, s.AfkGraceSeconds = "", 300 // a website shift, last heard from two minutes ago
+	s.LastHeartbeatAt = primitive.NewDateTimeFromTime(testNow.Add(-2 * time.Minute))
+	a := device(s, PlatformIOS, "aa")
+	got := apnsPayload(&a, &s, duty{}, false, testNow)["aps"].ContentState
+	require.NotNil(t, got.EarnsUntil)
+	assert.Equal(t, appleDate(testNow.Add(3*time.Minute)), *got.EarnsUntil)
 }
 
 func TestProviderTokenIsSignedAndReused(t *testing.T) {
@@ -279,7 +309,7 @@ func TestCredentialsFromEnv(t *testing.T) {
 			t.Setenv("APNS_PRIVATE_KEY", tc.key)
 			_, err := newAPNSFromEnv()
 			assert.Equal(t, tc.bad, err != nil)
-			svc := New(&fakeActivities{}, &fakeSessions{})
+			svc := New(&fakeActivities{}, &fakeSessions{}, nil, nil)
 			assert.Equal(t, tc.on, svc.CanUpdate(PlatformIOS))
 			assert.True(t, svc.CanUpdate(PlatformAndroid), "Android needs no key")
 		})

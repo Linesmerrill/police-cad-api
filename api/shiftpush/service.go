@@ -3,7 +3,7 @@
 // ongoing notification through Expo.
 //
 // Its own package because both the economy handlers (a shift ends) and the
-// scheduler (the minute tick, the stale-session sweep) use it, and handlers
+// scheduler (the regular tick, the stale-session sweep) use it, and handlers
 // already imports scheduler.
 package shiftpush
 
@@ -33,6 +33,12 @@ const (
 	// Past it the widget hides the figure instead of showing an old total.
 	staleAfter = 5 * time.Minute
 	updateTTL  = time.Minute
+
+	// TickEvery is how often Tick runs. iPhones hear from every one: ours are
+	// low-priority pushes, which Apple does not limit in number, and the phone
+	// works out the total itself in between. Android is refreshed once a
+	// minute, because FCM holds back normal-priority messages sent more often.
+	TickEvery = 30 * time.Second
 	// An end is worth delivering late: the phone may be off right now.
 	endTTL = 8 * time.Hour
 
@@ -47,6 +53,10 @@ const (
 type Service struct {
 	Activities databases.ShiftActivityDatabase
 	Sessions   databases.ClockSessionDatabase
+	// Where a unit's ten-code and assigned call come from. Without them the
+	// display leaves both out.
+	Communities databases.CommunityDatabase
+	Calls       databases.CallDatabase
 
 	apns *apnsClient // nil when the APNS_* config vars are not set
 	expo *expoClient
@@ -55,13 +65,15 @@ type Service struct {
 
 // New builds the service, reading the APNs credentials from the environment.
 // Bad credentials turn iOS pushes off and are logged; they never stop the API.
-func New(activities databases.ShiftActivityDatabase, sessions databases.ClockSessionDatabase) *Service {
+func New(activities databases.ShiftActivityDatabase, sessions databases.ClockSessionDatabase,
+	communities databases.CommunityDatabase, calls databases.CallDatabase) *Service {
 	apns, err := newAPNSFromEnv()
 	if err != nil {
 		zap.S().Errorw("live activity pushes to iOS are off", "error", err)
 		apns = nil
 	}
-	return &Service{Activities: activities, Sessions: sessions, apns: apns, expo: newExpoClient(), now: time.Now}
+	return &Service{Activities: activities, Sessions: sessions, Communities: communities, Calls: calls,
+		apns: apns, expo: newExpoClient(), now: time.Now}
 }
 
 // CanUpdate reports whether a device on this platform will get updates. The
@@ -81,6 +93,15 @@ type contentState struct {
 	EndsAt         *float64 `json:"endsAt,omitempty"`
 	RateText       string   `json:"rateText"`
 	EarnedText     string   `json:"earnedText,omitempty"`
+	// The numbers behind EarnedText: EarnedCents at EarnedAt, growing at
+	// RateCents an hour until EarnsUntil. The phone adds what has accrued
+	// since, so an update that arrives late still shows the right total.
+	EarnedCents *int64   `json:"earnedCents,omitempty"`
+	RateCents   *int64   `json:"rateCents,omitempty"`
+	EarnedAt    *float64 `json:"earnedAt,omitempty"`
+	EarnsUntil  *float64 `json:"earnsUntil,omitempty"`
+	TenCode     string   `json:"tenCode,omitempty"`
+	CallLabel   string   `json:"callLabel,omitempty"`
 }
 
 type aps struct {
@@ -97,7 +118,7 @@ func earnedText(sess *models.ClockSession, now time.Time) string {
 	return "Earned " + models.FormatCents(sess.EarnedAt(now))
 }
 
-func apnsPayload(a *models.ShiftActivity, sess *models.ClockSession, end bool, now time.Time) map[string]aps {
+func apnsPayload(a *models.ShiftActivity, sess *models.ClockSession, d duty, end bool, now time.Time) map[string]aps {
 	p := aps{
 		Timestamp: now.Unix(),
 		Event:     "update",
@@ -107,11 +128,17 @@ func apnsPayload(a *models.ShiftActivity, sess *models.ClockSession, end bool, n
 			StatusLabel:    a.StatusLabel,
 			RateText:       a.RateText,
 			StartedAt:      appleDate(a.CreatedAt.Time()),
+			TenCode:        d.tenCode,
+			CallLabel:      d.call,
 		},
 	}
 	if sess != nil {
 		p.ContentState.StartedAt = appleDate(sess.StartedAt.Time())
 		p.ContentState.EarnedText = earnedText(sess, now)
+		earned, rate := sess.EarnedAt(now), sess.PayRateSnapshot
+		at, until := appleDate(now), appleDate(sess.PayStopsAt())
+		p.ContentState.EarnedCents, p.ContentState.RateCents = &earned, &rate
+		p.ContentState.EarnedAt, p.ContentState.EarnsUntil = &at, &until
 		if sess.MaxSessionMinutes > 0 {
 			ends := appleDate(sess.StartedAt.Time().Add(time.Duration(sess.MaxSessionMinutes) * time.Minute))
 			p.ContentState.EndsAt = &ends
@@ -144,6 +171,7 @@ func androidMessage(a *models.ShiftActivity, sess *models.ClockSession, end bool
 type job struct {
 	activity models.ShiftActivity
 	session  *models.ClockSession
+	duty     duty
 	end      bool
 }
 
@@ -175,9 +203,28 @@ func (s *Service) Tick(ctx context.Context) error {
 		byID[sessions[i].ID.Hex()] = &sessions[i]
 	}
 	jobs := make([]job, 0, len(activities))
+	units := map[dutyKey]bool{}
+	androidDue := time.Duration(s.now().Second())*time.Second < TickEvery
 	for _, a := range activities {
 		sess := byID[a.SessionID]
-		jobs = append(jobs, job{activity: a, session: sess, end: sess == nil || sess.Status != "active"})
+		end := sess == nil || sess.Status != "active"
+		if a.Platform == PlatformAndroid && !end && !androidDue {
+			continue
+		}
+		if a.Platform == PlatformIOS && !end && a.StatusLabel == onDutyLabel {
+			units[dutyKey{sess.CommunityID, sess.UserID}] = true
+		}
+		jobs = append(jobs, job{activity: a, session: sess, end: end})
+	}
+	duties, err := s.loadDuty(ctx, units)
+	if err != nil {
+		// The timer and pay matter more: send them without the unit's status.
+		zap.S().Warnw("shift updates sent without unit status", "error", err)
+	}
+	for i := range jobs {
+		if j := &jobs[i]; !j.end && j.activity.StatusLabel == onDutyLabel {
+			j.duty = duties[dutyKey{j.session.CommunityID, j.session.UserID}]
+		}
 	}
 	return s.deliver(ctx, jobs)
 }
@@ -244,7 +291,7 @@ func (s *Service) deliver(ctx context.Context, jobs []job) error {
 				if j.end {
 					priority, ttl = 10, endTTL
 				}
-				results[i] = s.apns.push(ctx, j.activity.Token, apnsPayload(&j.activity, j.session, j.end, now), priority, now.Add(ttl))
+				results[i] = s.apns.push(ctx, j.activity.Token, apnsPayload(&j.activity, j.session, j.duty, j.end, now), priority, now.Add(ttl))
 			}(i)
 		}
 	}
