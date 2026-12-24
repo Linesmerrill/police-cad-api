@@ -66,13 +66,14 @@ func (u User) UserHandler(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	dbResp := models.User{}
-	err = u.DB.FindOne(ctx, bson.M{"_id": cID}).Decode(&dbResp)
+	withoutNotifications := options.FindOne().SetProjection(bson.M{"user.notifications": 0})
+	err = u.DB.FindOne(ctx, bson.M{"_id": cID}, withoutNotifications).Decode(&dbResp)
 	if err != nil {
 		config.ErrorStatus("failed to get user by ID", http.StatusNotFound, w, err)
 		return
 	}
 
-	b, err := json.Marshal(dbResp)
+	b, err := marshalUserWithoutNotifications(dbResp)
 	if err != nil {
 		config.ErrorStatus("failed to marshal response", http.StatusInternalServerError, w, err)
 		return
@@ -2847,6 +2848,9 @@ func (u User) UpdateUserByIDHandler(w http.ResponseWriter, r *http.Request) {
 	// Create an update document targeting the internal user object
 	update := bson.M{}
 	for key, value := range updatedFields {
+		if !clientWritableUserField(key) {
+			continue
+		}
 		update["user."+key] = value
 	}
 
